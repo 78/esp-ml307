@@ -12,6 +12,8 @@ Ml307Mqtt::Ml307Mqtt(std::shared_ptr<AtUart> at_uart, int mqtt_id) : at_uart_(at
                 auto type = arguments[0].string_value;
                 if (type == "conn") {
                     int error_code = arguments[2].int_value;
+                    // Drop the pieces of a message cut off by the previous connection
+                    message_payload_.clear();
                     last_error_ = NetworkError::FromMl307Mqtt(error_code);
                     if (error_code == 0) {
                         if (!connected_) {

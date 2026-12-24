@@ -83,6 +83,10 @@ void EspMqtt::MqttEventCallback(esp_event_base_t base, int32_t event_id, void *e
                 on_message_callback_(topic, payload);
             }
         } else {
+            // A connection lost halfway through a message leaves its pieces behind
+            if (event->current_data_offset == 0) {
+                message_payload_.clear();
+            }
             message_payload_.append(payload);
             if (message_payload_.size() >= event->total_data_len && on_message_callback_) {
                 on_message_callback_(topic, message_payload_);
