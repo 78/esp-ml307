@@ -67,6 +67,7 @@ void EspMqtt::MqttEventCallback(esp_event_base_t base, int32_t event_id, void *e
         xEventGroupSetBits(event_group_handle_, MQTT_CONNECTED_EVENT);
         break;
     case MQTT_EVENT_DISCONNECTED:
+        message_payload_.clear();
         if (connected_) {
             connected_ = false;
             if (on_disconnected_callback_) {
