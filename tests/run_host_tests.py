@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise production AtUart, HttpClient and WebSocket code with fake RTOS/transport primitives.
+"""Exercise production AtUart, HttpClient, WebSocket and MQTT code with fake RTOS/transport primitives.
 
 ASan/UBSan cover the adapters; real GDMA, ISR timing, UART rates and TLS need hardware.
 """
@@ -57,7 +57,19 @@ def run_web_socket_test(tmp):
     subprocess.run([str(binary)], check=True)
 
 
+def run_mqtt_test(tmp):
+    binary = Path(tmp) / 'mqtt_test'
+    # stubs/mqtt comes first so its at_uart.h replaces the UART driver header
+    subprocess.run([CXX, '-std=c++23', *SANITIZE, '-pthread', '-Wall', '-Werror', '-Wno-sign-compare',
+                    '-I', str(ROOT / 'tests/stubs/mqtt'), '-I', str(ROOT / 'tests/stubs'),
+                    '-I', str(ROOT / 'include'), '-I', str(ROOT / 'src'),
+                    str(ROOT / 'tests/mqtt_test.cpp'), str(ROOT / 'src/esp/esp_mqtt.cc'),
+                    str(ROOT / 'src/ml307/ml307_mqtt.cc'), '-o', str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+
+
 with tempfile.TemporaryDirectory(prefix='esp-ml307-test-') as tmp:
     run_at_uart_test(tmp)
     run_http_client_test(tmp)
     run_web_socket_test(tmp)
+    run_mqtt_test(tmp)

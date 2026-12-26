@@ -12,6 +12,8 @@ using TickType_t = uint32_t;
 #define pdMS_TO_TICKS(ms) (static_cast<TickType_t>(ms))
 #define BIT0 0x00000001
 #define BIT1 0x00000002
+#define BIT2 0x00000004
+#define BIT3 0x00000008
 
 inline TickType_t xTaskGetTickCount() {
     using namespace std::chrono;
