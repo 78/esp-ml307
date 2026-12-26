@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.8.4 — 2026-12-27
+
+- Drop partial reassembled MQTT message payloads on disconnect and when a new fragmented message starts in `EspMqtt` and `Ml307Mqtt`, preventing stale bytes from corrupting subsequent large messages after reconnect (#66 by @Oloid666).
+- Add host regression tests for `EspMqtt` and `Ml307Mqtt` fragmented message reassembly across disconnects.
+
 ## 3.8.3 — 2026-11-18
 
 - Remove the hardcoded 4096-byte ESP MQTT task stack size so ESP-MQTT uses its configured stack size. Applications can enable `CONFIG_MQTT_USE_CUSTOM_CONFIG` and set `CONFIG_MQTT_TASK_STACK_SIZE` to tune the stack for their TLS workload (#65).
