@@ -1,6 +1,7 @@
 #include "ml307_udp.h"
 
 #include <esp_log.h>
+#include <new>
 
 #define TAG "Ml307Udp"
 
@@ -8,6 +9,21 @@
 Ml307Udp::Ml307Udp(std::shared_ptr<AtUart> at_uart, int udp_id) : at_uart_(at_uart), udp_id_(udp_id) {
     event_group_handle_ = xEventGroupCreate();
     local_port_ = 0;
+
+    // Lower priority than the modem_event task (configMAX_PRIORITIES - 3) so
+    // application-level parsing never preempts AT event processing.
+    rx_queue_ = xQueueCreate(ML307_UDP_RX_QUEUE_LENGTH, sizeof(std::string*));
+    if (rx_queue_ != nullptr) {
+        xEventGroupClearBits(event_group_handle_, ML307_UDP_RX_TASK_EXIT);
+        if (xTaskCreate(TaskReceive, "ml307_udp_rx", 4096, this, 5, &rx_task_handle_) != pdPASS) {
+            ESP_LOGE(TAG, "Failed to create UDP rx task");
+            rx_task_handle_ = nullptr;
+            vQueueDelete(rx_queue_);
+            rx_queue_ = nullptr;
+        }
+    } else {
+        ESP_LOGE(TAG, "Failed to create UDP rx queue");
+    }
 
     urc_callback_it_ = at_uart_->RegisterUrcCallback([this](const std::string& command, const std::vector<AtArgumentValue>& arguments) {
         if (command == "MIPOPEN" && arguments.size() == 2) {
@@ -40,8 +56,16 @@ Ml307Udp::Ml307Udp(std::shared_ptr<AtUart> at_uart, int udp_id) : at_uart_(at_ua
                         ESP_LOGE(TAG, "Malformed MIPURC rudp");
                         return;
                     }
-                    if (connected_ && message_callback_) {
-                        message_callback_(at_uart_->DecodeHex(arguments[3].string_value));
+                    if (connected_ && message_callback_ && rx_queue_ != nullptr) {
+                        // arguments are only valid during this URC callback; decode first
+                        // and hand the heap buffer to TaskReceive for user parsing.
+                        auto* payload = new (std::nothrow) std::string(at_uart_->DecodeHex(arguments[3].string_value));
+                        if (payload == nullptr) {
+                            ESP_LOGE(TAG, "Failed to allocate UDP rx payload");
+                        } else if (xQueueSend(rx_queue_, &payload, 0) != pdTRUE) {
+                            ESP_LOGW(TAG, "UDP rx queue full, packet dropped");
+                            delete payload;
+                        }
                     }
                 } else if (arguments[0].string_value == "disconn") {
                     connected_ = false;
@@ -66,9 +90,50 @@ Ml307Udp::Ml307Udp(std::shared_ptr<AtUart> at_uart, int udp_id) : at_uart_(at_ua
     });
 }
 
+void Ml307Udp::TaskReceive(void* param) {
+    auto* self = static_cast<Ml307Udp*>(param);
+    std::string* payload = nullptr;
+    while (xQueueReceive(self->rx_queue_, &payload, portMAX_DELAY) == pdTRUE) {
+        if (payload == nullptr) {  // stop sentinel
+            break;
+        }
+        if (self->message_callback_) {
+            self->message_callback_(*payload);
+        }
+        delete payload;
+    }
+    xEventGroupSetBits(self->event_group_handle_, ML307_UDP_RX_TASK_EXIT);
+    self->rx_task_handle_ = nullptr;
+    vTaskDelete(nullptr);
+}
+
 Ml307Udp::~Ml307Udp() {
     Disconnect();
+    // Unregister first so the URC callback cannot enqueue after this point.
     at_uart_->UnregisterUrcCallback(urc_callback_it_);
+    if (rx_task_handle_ != nullptr) {
+        std::string* stop = nullptr;
+        if (xQueueSendToFront(rx_queue_, &stop, pdMS_TO_TICKS(100)) == pdTRUE) {
+            EventBits_t bits = xEventGroupWaitBits(event_group_handle_, ML307_UDP_RX_TASK_EXIT,
+                                                   pdTRUE, pdFALSE, pdMS_TO_TICKS(1000));
+            if ((bits & ML307_UDP_RX_TASK_EXIT) == 0) {
+                ESP_LOGE(TAG, "UDP rx task did not exit in time, deleting it");
+                vTaskDelete(rx_task_handle_);
+            }
+        } else {
+            ESP_LOGE(TAG, "Failed to signal UDP rx task, deleting it");
+            vTaskDelete(rx_task_handle_);
+        }
+        rx_task_handle_ = nullptr;
+    }
+    if (rx_queue_ != nullptr) {
+        std::string* pending = nullptr;
+        while (xQueueReceive(rx_queue_, &pending, 0) == pdTRUE) {
+            delete pending;
+        }
+        vQueueDelete(rx_queue_);
+        rx_queue_ = nullptr;
+    }
     if (event_group_handle_) {
         vEventGroupDelete(event_group_handle_);
     }
